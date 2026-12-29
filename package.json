@@ -12,7 +12,8 @@
     "start": "node scripts/dev.mjs",
     "dev:web": "npm --workspace=@hindustan-erp/web run dev",
     "dev:api": "npm --workspace=@hindustan-erp/api run dev",
-    "build": "npm --workspace=@hindustan-erp/shared run build && npm --workspace=@hindustan-erp/ui run build && npm --workspace=@hindustan-erp/api run build && npm --workspace=@hindustan-erp/web run build",
+    "build": "npm --workspace=@hindustan-erp/shared run build && npm --workspace=@hindustan-erp/ui run build && npm --workspace=@hindustan-erp/api run build && npm run build:vercel-api && npm --workspace=@hindustan-erp/web run build",
+    "build:vercel-api": "esbuild apps/api/src/app.ts --bundle --platform=node --format=esm --packages=external --alias:@hindustan-erp/shared=./packages/shared/src/index.ts --outfile=api/_app.mjs",
     "typecheck": "npm --workspace=@hindustan-erp/shared run typecheck && npm --workspace=@hindustan-erp/ui run typecheck && npm --workspace=@hindustan-erp/api run typecheck && npm --workspace=@hindustan-erp/web run typecheck",
     "test": "npm --workspace=@hindustan-erp/shared run test && npm --workspace=@hindustan-erp/api run test && npm --workspace=@hindustan-erp/web run test"
   },
