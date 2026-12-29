@@ -16,7 +16,7 @@ import {
 } from 'lucide-react';
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { apiFetch } from '@/services/api';
+import { apiFetch, getApiBase } from '@/services/api';
 import { supabase } from '@/services/supabase';
 
 interface InvoiceRow {
@@ -218,7 +218,7 @@ export function DailyInvoicesPage() {
       const { data } = await supabase.auth.getSession();
       if (data.session?.access_token) headers.set('Authorization', `Bearer ${data.session.access_token}`);
     }
-    const base = (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? '/api/v1';
+    const base = getApiBase();
     const res = await fetch(`${base}/accounts/export-tally-xml?from=${from}&to=${to}&mode=daybook`, { headers });
     if (!res.ok) return;
     const blob = await res.blob();

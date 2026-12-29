@@ -21,7 +21,7 @@ import {
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { ProformaInvoicePreviewModal } from '@/components/ProformaInvoicePreviewModal';
-import { apiFetch } from '@/services/api';
+import { apiFetch, getApiBase } from '@/services/api';
 import { supabase } from '@/services/supabase';
 
 interface FollowUp {
@@ -223,7 +223,7 @@ export function SalespersonCollectionsPage() {
           headers.set('Authorization', `Bearer ${data.session.access_token}`);
         }
       }
-      const base = (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? '/api/v1';
+      const base = getApiBase();
       const voucher = sectionTab === 'purchase' ? 'purchase' : sectionTab === 'sales' ? 'sales' : 'all';
       const res = await fetch(`${base}/crm/collections/export-csv?voucher=${voucher}`, { headers });
       if (!res.ok) throw new Error(`Export failed (${res.status})`);

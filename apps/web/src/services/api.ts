@@ -1,6 +1,18 @@
 import { supabase } from './supabase';
 
-const API_BASE = (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? '/api/v1';
+export function getApiBase(): string {
+  const configured = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.trim();
+  // Never let a local dev URL copied into hosting env vars break a deployed domain
+  if (
+    configured &&
+    typeof window !== 'undefined' &&
+    !/^(localhost|127\.0\.0\.1)$/i.test(window.location.hostname) &&
+    /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?/i.test(configured)
+  ) {
+    return '/api/v1';
+  }
+  return configured || '/api/v1';
+}
 
 export class ApiError extends Error {
   constructor(
@@ -24,7 +36,7 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
     }
   }
 
-  const res = await fetch(`${API_BASE}${path}`, { ...init, headers });
+  const res = await fetch(`${getApiBase()}${path}`, { ...init, headers });
   const json = await res.json().catch(() => ({}));
 
   if (!res.ok) {

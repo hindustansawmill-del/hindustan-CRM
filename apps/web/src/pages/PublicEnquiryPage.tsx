@@ -1,8 +1,7 @@
 import React, { useState } from 'react';
 import { CheckCircle2, Send, TreePine } from 'lucide-react';
 import { BrandLogo } from '@/components/BrandLogo';
-
-const API_BASE = (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? '/api/v1';
+import { getApiBase } from '@/services/api';
 
 export function PublicEnquiryPage() {
   const [form, setForm] = useState({
@@ -21,7 +20,7 @@ export function PublicEnquiryPage() {
     setSubmitting(true);
     setError(null);
     try {
-      const res = await fetch(`${API_BASE}/public/enquiry`, {
+      const res = await fetch(`${getApiBase()}/public/enquiry`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
