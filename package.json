@@ -1,0 +1,23 @@
+{
+  "name": "hindustan-erp",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Hindustan Saw Mill — Business Management System (Mysuru, Est. 1971)",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "start": "node scripts/dev.mjs",
+    "dev:web": "npm --workspace=@hindustan-erp/web run dev",
+    "dev:api": "npm --workspace=@hindustan-erp/api run dev",
+    "build": "npm --workspace=@hindustan-erp/shared run build && npm --workspace=@hindustan-erp/ui run build && npm --workspace=@hindustan-erp/api run build && npm --workspace=@hindustan-erp/web run build",
+    "typecheck": "npm --workspace=@hindustan-erp/shared run typecheck && npm --workspace=@hindustan-erp/ui run typecheck && npm --workspace=@hindustan-erp/api run typecheck && npm --workspace=@hindustan-erp/web run typecheck",
+    "test": "npm --workspace=@hindustan-erp/shared run test && npm --workspace=@hindustan-erp/api run test && npm --workspace=@hindustan-erp/web run test"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.3",
+    "vitest": "^2.1.8"
+  }
+}

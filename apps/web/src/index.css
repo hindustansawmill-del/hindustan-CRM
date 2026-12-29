@@ -1,0 +1,109 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: dark;
+  --color-primary-dark: #f3f4f6;
+  --color-walnut: #45ada8;
+  --color-sandstone: #9de0ad;
+  --color-ivory: #1e1f22;
+  --color-surface: rgba(43, 45, 49, 0.72);
+  --color-success: #45ada8;
+  --color-muted: #a1a4ad;
+  --color-error: #f87171;
+  --color-border: rgba(255, 255, 255, 0.11);
+}
+
+.dark {
+  color-scheme: dark;
+  --color-primary-dark: #f3f4f6;
+  --color-walnut: #45ada8;
+  --color-sandstone: #9de0ad;
+  --color-ivory: #141517;
+  --color-surface: rgba(34, 35, 38, 0.76);
+  --color-muted: #a1a4ad;
+  --color-border: rgba(255, 255, 255, 0.1);
+}
+
+/* Global Dark-Theme Form Controls:
+ * Placed inside @layer base so explicit Tailwind utilities (e.g. bg-transparent,
+ * bg-ivory, bg-surface) always take precedence while any input/select/textarea
+ * missing a bg-* class never falls back to browser white-on-white. */
+@layer base {
+  input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='color']):not([type='file']),
+  textarea,
+  select {
+    background-color: var(--color-ivory);
+    color: var(--color-primary-dark);
+    color-scheme: dark;
+  }
+
+  input::placeholder,
+  textarea::placeholder {
+    color: rgba(161, 164, 173, 0.85);
+    opacity: 1;
+  }
+
+  select option,
+  select optgroup {
+    background-color: #1e1f22;
+    color: #f3f4f6;
+  }
+
+  input:-webkit-autofill,
+  input:-webkit-autofill:hover,
+  input:-webkit-autofill:focus,
+  textarea:-webkit-autofill,
+  select:-webkit-autofill {
+    -webkit-text-fill-color: #f3f4f6;
+    -webkit-box-shadow: 0 0 0 1000px #1e1f22 inset;
+    caret-color: #f3f4f6;
+  }
+
+  input[type='date']::-webkit-calendar-picker-indicator,
+  input[type='datetime-local']::-webkit-calendar-picker-indicator,
+  input[type='time']::-webkit-calendar-picker-indicator {
+    cursor: pointer;
+    opacity: 0.85;
+  }
+}
+
+body {
+  font-family: 'Inter', system-ui, -apple-system, sans-serif;
+  color: var(--color-primary-dark);
+  background-color: var(--color-ivory);
+  background-image:
+    radial-gradient(at 10% 12%, rgba(89, 79, 79, 0.42) 0px, transparent 50%),
+    radial-gradient(at 22% 80%, rgba(84, 121, 128, 0.28) 0px, transparent 48%),
+    radial-gradient(at 88% 15%, rgba(69, 173, 168, 0.20) 0px, transparent 45%),
+    radial-gradient(at 78% 85%, rgba(157, 224, 173, 0.12) 0px, transparent 48%);
+  background-attachment: fixed;
+}
+
+.dark body {
+  background-image:
+    radial-gradient(at 10% 12%, rgba(89, 79, 79, 0.38) 0px, transparent 50%),
+    radial-gradient(at 85% 18%, rgba(84, 121, 128, 0.26) 0px, transparent 45%),
+    radial-gradient(at 20% 85%, rgba(69, 173, 168, 0.16) 0px, transparent 50%);
+}
+
+/* Global Glassmorphism Surface Treatment */
+.bg-surface {
+  background-color: var(--color-surface);
+  backdrop-filter: blur(20px) saturate(150%);
+  -webkit-backdrop-filter: blur(20px) saturate(150%);
+  box-shadow:
+    0 12px 36px rgba(0, 0, 0, 0.35),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.dark .bg-surface {
+  box-shadow:
+    0 10px 34px rgba(0, 0, 0, 0.42),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
