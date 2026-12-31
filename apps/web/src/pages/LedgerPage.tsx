@@ -9,10 +9,15 @@ import {
   Plus,
   Printer,
   Search,
+  Settings2,
   X,
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import {
+  PartyOpeningBalanceModal,
+  type PartyOpeningInfo,
+} from '@/components/PartyOpeningBalanceModal';
 import { apiFetch } from '@/services/api';
 
 interface PartySummary {
@@ -53,6 +58,7 @@ interface LedgerDetailResponse {
       address: string | null;
     };
     openingBalance: number;
+    openingInfo?: PartyOpeningInfo | null;
     totalDebit: number;
     totalCredit: number;
     closingBalance: number;
@@ -74,6 +80,7 @@ export function LedgerPage() {
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
   const [openVoucher, setOpenVoucher] = useState(false);
+  const [openOpeningModal, setOpenOpeningModal] = useState(false);
   const [vchForm, setVchForm] = useState({
     voucher_date: new Date().toISOString().slice(0, 10),
     voucher_type: 'receipt' as 'receipt' | 'payment',
@@ -283,6 +290,14 @@ export function LedgerPage() {
                   >
                     <Building2 className="h-3.5 w-3.5" />
                     Profile
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setOpenOpeningModal(true)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-walnut/40 bg-walnut/10 px-2.5 py-1.5 text-xs font-medium text-walnut hover:bg-walnut/20"
+                  >
+                    <Settings2 className="h-3.5 w-3.5" />
+                    Opening Bal
                   </button>
                   <button
                     type="button"
@@ -542,6 +557,14 @@ export function LedgerPage() {
             </form>
           </div>
         </div>
+      )}
+      {openOpeningModal && detail && activeKey && (
+        <PartyOpeningBalanceModal
+          partyKey={activeKey}
+          partyName={detail.party.name}
+          existing={detail.openingInfo}
+          onClose={() => setOpenOpeningModal(false)}
+        />
       )}
     </div>
   );

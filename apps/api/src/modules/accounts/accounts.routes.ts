@@ -538,6 +538,30 @@ accountsRouter.get('/daily-invoices', async (req, res, next) => {
 // ============================================================================
 // 2. PARTY LEDGER (CUSTOMER & SUPPLIER PROFILES — TALLY STYLE)
 // ============================================================================
+interface PartyOpeningRow {
+  party_key: string;
+  party_name: string;
+  opening_amount: number;
+  balance_type: 'dr' | 'cr';
+  mode: 'fresh' | 'carry';
+  as_of_date: string;
+  notes: string | null;
+}
+
+function isIncludedByPartyOpening(dateKey: string, op: PartyOpeningRow | null | undefined): boolean {
+  if (!op) return true;
+  if (op.mode === 'fresh' && op.as_of_date) {
+    return dateKey >= String(op.as_of_date).slice(0, 10);
+  }
+  return true;
+}
+
+function signedPartyOpening(op: PartyOpeningRow | null | undefined): number {
+  if (!op) return 0;
+  const amt = roundTo(Math.abs(Number(op.opening_amount ?? 0)), 2);
+  return op.balance_type === 'cr' ? -amt : amt;
+}
+
 accountsRouter.get('/ledger', async (req, res, next) => {
   try {
     const supabase = getSupabaseAdmin();
@@ -545,7 +569,7 @@ accountsRouter.get('/ledger', async (req, res, next) => {
     const q = typeof req.query.q === 'string' ? req.query.q.trim().toLowerCase() : '';
     const balanceFilter = typeof req.query.balance === 'string' ? req.query.balance : 'all';
 
-    const [colRes, vchRes, custRes] = await Promise.all([
+    const [colRes, vchRes, custRes, openRes] = await Promise.all([
       supabase
         .from('salesperson_collections')
         .select('*')
@@ -559,7 +583,16 @@ accountsRouter.get('/ledger', async (req, res, next) => {
         .select('name, phone, company_name, credit_limit')
         .eq('organization_id', orgId)
         .eq('is_archived', false),
+      supabase
+        .from('party_opening_balances')
+        .select('*')
+        .eq('organization_id', orgId),
     ]);
+
+    const openingByKey = new Map<string, PartyOpeningRow>();
+    for (const o of (openRes.data ?? []) as PartyOpeningRow[]) {
+      openingByKey.set(o.party_key, o);
+    }
 
     interface PartySummary {
       partyKey: string;
@@ -606,6 +639,32 @@ accountsRouter.get('/ledger', async (req, res, next) => {
       p.creditLimit = Number(c.credit_limit ?? 0);
     }
 
+    for (const o of (openRes.data ?? []) as PartyOpeningRow[]) {
+      let p = map.get(o.party_key);
+      if (!p) {
+        p = {
+          partyKey: o.party_key,
+          name: String(o.party_name || o.party_key).trim(),
+          phone: o.party_key.startsWith('name:') ? 'N/A' : o.party_key,
+          gstin: null,
+          customerType: 'b2c',
+          companyName: null,
+          creditLimit: 0,
+          totalDebit: 0,
+          totalCredit: 0,
+          netBalance: 0,
+          invoiceCount: 0,
+          lastDate: null,
+        };
+        map.set(o.party_key, p);
+      }
+      const amt = roundTo(Math.abs(Number(o.opening_amount ?? 0)), 2);
+      if (o.balance_type === 'cr') p.totalCredit = roundTo(p.totalCredit + amt, 2);
+      else p.totalDebit = roundTo(p.totalDebit + amt, 2);
+      const od = toDateKey(o.as_of_date);
+      if (!p.lastDate || od > p.lastDate) p.lastDate = od;
+    }
+
     for (const r of colRes.data ?? []) {
       if (
         (r.sheet_mode ?? 'billing') !== 'billing' ||
@@ -614,6 +673,11 @@ accountsRouter.get('/ledger', async (req, res, next) => {
       ) {
         continue;
       }
+      const key = partyKeyOf(r.customer_phone, r.customer_name);
+      const d = toDateKey(r.confirmed_at);
+      const op = openingByKey.get(key);
+      if (!isIncludedByPartyOpening(d, op)) continue;
+
       const p = ensure(r.customer_phone, r.customer_name);
       if (r.customer_gstin) {
         p.gstin = r.customer_gstin;
@@ -632,13 +696,16 @@ accountsRouter.get('/ledger', async (req, res, next) => {
         if (paid > 0) p.totalCredit = roundTo(p.totalCredit + paid, 2);
       }
       p.invoiceCount += 1;
-      const d = toDateKey(r.confirmed_at);
       if (!p.lastDate || d > p.lastDate) p.lastDate = d;
     }
 
     for (const v of vchRes.data ?? []) {
       if (!v.party_name && !v.party_phone) continue;
       if (v.voucher_type === 'contra') continue;
+      const key = partyKeyOf(v.party_phone, v.party_name);
+      const d = toDateKey(v.voucher_date);
+      if (!isIncludedByPartyOpening(d, openingByKey.get(key))) continue;
+
       const p = ensure(v.party_phone, v.party_name);
       const amt = roundTo(Number(v.amount ?? 0), 2);
       if (v.voucher_type === 'receipt') {
@@ -646,7 +713,6 @@ accountsRouter.get('/ledger', async (req, res, next) => {
       } else if (v.voucher_type === 'payment') {
         p.totalDebit = roundTo(p.totalDebit + amt, 2);
       }
-      const d = toDateKey(v.voucher_date);
       if (!p.lastDate || d > p.lastDate) p.lastDate = d;
     }
 
@@ -698,23 +764,33 @@ accountsRouter.get('/ledger/:partyKey', async (req, res, next) => {
     const from = typeof req.query.from === 'string' && req.query.from ? req.query.from : '';
     const to = typeof req.query.to === 'string' && req.query.to ? req.query.to : '';
 
-    const [colRes, vchRes] = await Promise.all([
+    const [colRes, vchRes, openRes] = await Promise.all([
       supabase.from('salesperson_collections').select('*').eq('organization_id', orgId),
       supabase.from('accounting_vouchers').select('*').eq('organization_id', orgId),
+      supabase
+        .from('party_opening_balances')
+        .select('*')
+        .eq('organization_id', orgId)
+        .eq('party_key', targetKey)
+        .maybeSingle(),
     ]);
+
+    const openingRow = (openRes.data ?? null) as PartyOpeningRow | null;
 
     const partyCols = (colRes.data ?? []).filter(
       (r) =>
         (r.sheet_mode ?? 'billing') === 'billing' &&
         (r.invoice_status ?? 'confirmed') === 'confirmed' &&
         isTallyConfirmed(r) &&
-        partyKeyOf(r.customer_phone, r.customer_name) === targetKey
+        partyKeyOf(r.customer_phone, r.customer_name) === targetKey &&
+        isIncludedByPartyOpening(toDateKey(r.confirmed_at), openingRow)
     );
 
     const partyVchs = (vchRes.data ?? []).filter(
       (v) =>
         v.voucher_type !== 'contra' &&
-        partyKeyOf(v.party_phone, v.party_name) === targetKey
+        partyKeyOf(v.party_phone, v.party_name) === targetKey &&
+        isIncludedByPartyOpening(toDateKey(v.voucher_date), openingRow)
     );
 
     interface LedgerLine {
@@ -791,7 +867,7 @@ accountsRouter.get('/ledger/:partyKey', async (req, res, next) => {
 
     lines.sort((a, b) => a.date.localeCompare(b.date) || a.timestamp.localeCompare(b.timestamp));
 
-    let openingBalance = 0;
+    let openingBalance = signedPartyOpening(openingRow);
     const filtered: Array<LedgerLine & { runningBalance: number }> = [];
 
     for (const line of lines) {
@@ -826,6 +902,7 @@ accountsRouter.get('/ledger/:partyKey', async (req, res, next) => {
           address: partyCols.find((c) => c.customer_address)?.customer_address || null,
         },
         openingBalance,
+        openingInfo: openingRow,
         totalDebit,
         totalCredit,
         closingBalance: running,
@@ -844,7 +921,7 @@ accountsRouter.get('/ledger/:partyKey/profile', async (req, res, next) => {
     const orgId = req.auth!.organizationId;
     const targetKey = decodeURIComponent(String(req.params.partyKey));
 
-    const [colRes, vchRes, custRes, waRes] = await Promise.all([
+    const [colRes, vchRes, custRes, waRes, openRes] = await Promise.all([
       supabase
         .from('salesperson_collections')
         .select('*')
@@ -866,7 +943,15 @@ accountsRouter.get('/ledger/:partyKey/profile', async (req, res, next) => {
         .eq('organization_id', orgId)
         .order('sent_at', { ascending: false })
         .limit(200),
+      supabase
+        .from('party_opening_balances')
+        .select('*')
+        .eq('organization_id', orgId)
+        .eq('party_key', targetKey)
+        .maybeSingle(),
     ]);
+
+    const openingRow = (openRes.data ?? null) as PartyOpeningRow | null;
 
     const invoices = (colRes.data ?? []).filter(
       (r) => partyKeyOf(r.customer_phone, r.customer_name) === targetKey
@@ -912,8 +997,14 @@ accountsRouter.get('/ledger/:partyKey/profile', async (req, res, next) => {
     let totalUpi = 0;
     let totalBank = 0;
     let totalPaid = 0;
-    let totalDebit = 0;
-    let totalCredit = 0;
+    let totalDebit =
+      openingRow && openingRow.balance_type === 'dr'
+        ? roundTo(Math.abs(Number(openingRow.opening_amount ?? 0)), 2)
+        : 0;
+    let totalCredit =
+      openingRow && openingRow.balance_type === 'cr'
+        ? roundTo(Math.abs(Number(openingRow.opening_amount ?? 0)), 2)
+        : 0;
     let totalPieces = 0;
     let totalCft = 0;
     let totalSqft = 0;
@@ -953,6 +1044,9 @@ accountsRouter.get('/ledger/:partyKey/profile', async (req, res, next) => {
 
       if ((inv.invoice_status ?? 'confirmed') !== 'confirmed' || !isTallyConfirmed(inv)) {
         unconfirmedCount += 1;
+        continue;
+      }
+      if (!isIncludedByPartyOpening(toDateKey(inv.confirmed_at), openingRow)) {
         continue;
       }
       confirmedCount += 1;
@@ -1072,6 +1166,7 @@ accountsRouter.get('/ledger/:partyKey/profile', async (req, res, next) => {
     }
 
     for (const v of vouchers) {
+      if (!isIncludedByPartyOpening(toDateKey(v.voucher_date), openingRow)) continue;
       const amt = roundTo(Number(v.amount ?? 0), 2);
       if (v.voucher_type === 'receipt') totalCredit = roundTo(totalCredit + amt, 2);
       if (v.voucher_type === 'payment') totalDebit = roundTo(totalDebit + amt, 2);
@@ -1138,6 +1233,7 @@ accountsRouter.get('/ledger/:partyKey/profile', async (req, res, next) => {
           totalDebit,
           totalCredit,
           netBalance: roundTo(totalDebit - totalCredit, 2),
+          openingBalanceInfo: openingRow,
           confirmedCount,
           unconfirmedCount,
           measurementCount,
@@ -2626,6 +2722,96 @@ ${messages}
       `attachment; filename="hindustan-${mode}-${from}-to-${to}.xml"`
     );
     res.send(xml);
+  } catch (err) {
+    next(err);
+  }
+});
+
+// ============================================================================
+// PER-PARTY LEDGER OPENING BALANCE (Start Fresh vs Carry Forward)
+// ============================================================================
+const PartyOpeningBalanceSchema = z.object({
+  party_name: z.string().max(200).optional(),
+  opening_amount: z.coerce.number().min(0),
+  balance_type: z.enum(['dr', 'cr']),
+  mode: z.enum(['fresh', 'carry']),
+  as_of_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  notes: z.string().max(500).optional().nullable(),
+});
+
+accountsRouter.put(
+  '/ledger/:partyKey/opening-balance',
+  validateBody(PartyOpeningBalanceSchema),
+  async (req, res, next) => {
+    try {
+      const supabase = getSupabaseAdmin();
+      const orgId = req.auth!.organizationId;
+      const partyKey = decodeURIComponent(String(req.params.partyKey));
+      const body = req.body as z.infer<typeof PartyOpeningBalanceSchema>;
+
+      const { data, error } = await supabase
+        .from('party_opening_balances')
+        .upsert(
+          {
+            organization_id: orgId,
+            party_key: partyKey,
+            party_name: body.party_name?.trim() || '',
+            opening_amount: roundTo(body.opening_amount, 2),
+            balance_type: body.balance_type,
+            mode: body.mode,
+            as_of_date: body.as_of_date,
+            notes: body.notes?.trim() || null,
+            updated_by: req.auth!.userId,
+            updated_at: new Date().toISOString(),
+          },
+          { onConflict: 'organization_id,party_key' }
+        )
+        .select('*')
+        .single();
+
+      if (error || !data) {
+        throw new AppError(400, 'OPENING_BAL_SAVE_FAILED', error?.message ?? 'Failed to save opening balance');
+      }
+
+      await supabase.from('audit_logs').insert({
+        organization_id: orgId,
+        actor_id: req.auth!.userId,
+        action: 'ledger.opening_balance_saved',
+        entity_type: 'party_opening_balances',
+        entity_id: data.id,
+        after_state: {
+          party_key: partyKey,
+          opening_amount: data.opening_amount,
+          balance_type: data.balance_type,
+          mode: data.mode,
+          as_of_date: data.as_of_date,
+        },
+      });
+
+      res.json({ data });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+accountsRouter.delete('/ledger/:partyKey/opening-balance', async (req, res, next) => {
+  try {
+    const supabase = getSupabaseAdmin();
+    const orgId = req.auth!.organizationId;
+    const partyKey = decodeURIComponent(String(req.params.partyKey));
+
+    const { error } = await supabase
+      .from('party_opening_balances')
+      .delete()
+      .eq('organization_id', orgId)
+      .eq('party_key', partyKey);
+
+    if (error) {
+      throw new AppError(400, 'OPENING_BAL_DELETE_FAILED', error.message);
+    }
+
+    res.json({ data: { deleted: true, partyKey } });
   } catch (err) {
     next(err);
   }

@@ -10,12 +10,17 @@ import {
   MessageCircle,
   Phone,
   Receipt,
+  Settings2,
   Truck,
 } from 'lucide-react';
 import { useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { AssignTaskButton } from '@/components/AssignTaskButton';
 import type { FullInvoiceRecord } from '@/components/InvoiceDetailModal';
+import {
+  PartyOpeningBalanceModal,
+  type PartyOpeningInfo,
+} from '@/components/PartyOpeningBalanceModal';
 import { apiFetch } from '@/services/api';
 
 interface PartyProfileResponse {
@@ -44,6 +49,7 @@ interface PartyProfileResponse {
       totalDebit: number;
       totalCredit: number;
       netBalance: number;
+      openingBalanceInfo?: PartyOpeningInfo | null;
       confirmedCount: number;
       unconfirmedCount: number;
       measurementCount: number;
@@ -93,6 +99,7 @@ function fmtDrCr(val: number): string {
 export function PartyProfilePage() {
   const { partyKey = '' } = useParams<{ partyKey: string }>();
   const navigate = useNavigate();
+  const [openOpeningModal, setOpenOpeningModal] = useState(false);
   const decodedKey = decodeURIComponent(partyKey);
 
   const [tab, setTab] = useState<'invoices' | 'transactions' | 'details'>('invoices');
@@ -133,37 +140,49 @@ export function PartyProfilePage() {
           Back to Ledger
         </button>
 
-        {profile?.phone && profile.phone !== 'N/A' && (
-          <div className="flex items-center gap-2">
-            {profile && (
-              <AssignTaskButton
-                linkedType="party"
-                linkedId={profile.partyKey}
-                linkedLabel={profile.name}
-                linkedUrl={`/accounts/ledger/${encodeURIComponent(profile.partyKey)}`}
-                defaultTitle={`Follow up ${profile.name}`}
-              />
-            )}
-            <a
-              href={`tel:${profile.phone}`}
-              className="inline-flex items-center gap-1 rounded-lg border border-[var(--color-border)] bg-surface px-3 py-1.5 text-xs font-medium text-charcoal hover:bg-ivory"
+        <div className="flex flex-wrap items-center gap-2">
+          {profile && (
+            <button
+              type="button"
+              onClick={() => setOpenOpeningModal(true)}
+              className="inline-flex items-center gap-1 rounded-lg border border-walnut/40 bg-walnut/10 px-3 py-1.5 text-xs font-medium text-walnut hover:bg-walnut/20"
             >
-              <Phone className="h-3.5 w-3.5 text-walnut" />
-              Call
-            </a>
-            <a
-              href={`https://wa.me/${profile.phone.replace(/[^0-9]/g, '')}?text=${encodeURIComponent(
-                `Hello ${profile.name}, your ledger balance with Hindustan Saw Mill is ${fmtDrCr(summary?.netBalance ?? 0)}.`
-              )}`}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex items-center gap-1 rounded-lg border border-moss/40 bg-moss/10 px-3 py-1.5 text-xs font-medium text-moss"
-            >
-              <MessageCircle className="h-3.5 w-3.5" />
-              WhatsApp
-            </a>
-          </div>
-        )}
+              <Settings2 className="h-3.5 w-3.5" />
+              Opening Balance
+            </button>
+          )}
+          {profile && (
+            <AssignTaskButton
+              linkedType="party"
+              linkedId={profile.partyKey}
+              linkedLabel={profile.name}
+              linkedUrl={`/accounts/ledger/${encodeURIComponent(profile.partyKey)}`}
+              defaultTitle={`Follow up ${profile.name}`}
+            />
+          )}
+          {profile?.phone && profile.phone !== 'N/A' && (
+            <>
+              <a
+                href={`tel:${profile.phone}`}
+                className="inline-flex items-center gap-1 rounded-lg border border-[var(--color-border)] bg-surface px-3 py-1.5 text-xs font-medium text-charcoal hover:bg-ivory"
+              >
+                <Phone className="h-3.5 w-3.5 text-walnut" />
+                Call
+              </a>
+              <a
+                href={`https://wa.me/${profile.phone.replace(/[^0-9]/g, '')}?text=${encodeURIComponent(
+                  `Hello ${profile.name}, your ledger balance with Hindustan Saw Mill is ${fmtDrCr(summary?.netBalance ?? 0)}.`
+                )}`}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1 rounded-lg border border-moss/40 bg-moss/10 px-3 py-1.5 text-xs font-medium text-moss"
+              >
+                <MessageCircle className="h-3.5 w-3.5" />
+                WhatsApp
+              </a>
+            </>
+          )}
+        </div>
       </div>
 
       {query.isLoading || !profile || !summary ? (
@@ -184,6 +203,20 @@ export function PartyProfilePage() {
                 <span className="rounded bg-moss/15 px-2 py-0.5 text-[11px] font-semibold text-moss tabular-nums">
                   GSTIN: {profile.gstin}
                 </span>
+              )}
+              {summary.openingBalanceInfo && (
+                <button
+                  type="button"
+                  onClick={() => setOpenOpeningModal(true)}
+                  className="rounded bg-sandstone/20 px-2 py-0.5 text-[10px] font-semibold text-sandstone tabular-nums hover:bg-sandstone/30"
+                >
+                  Opening: {formatINR(summary.openingBalanceInfo.opening_amount)}{' '}
+                  {summary.openingBalanceInfo.balance_type.toUpperCase()} (
+                  {summary.openingBalanceInfo.mode === 'fresh'
+                    ? `Fresh from ${summary.openingBalanceInfo.as_of_date}`
+                    : 'Carry Forward'}
+                  )
+                </button>
               )}
             </div>
             <div className="mt-1.5 flex flex-wrap items-center gap-4 text-xs text-stoneMuted">
@@ -573,6 +606,14 @@ export function PartyProfilePage() {
             </div>
           )}
         </>
+      )}
+      {openOpeningModal && profile && (
+        <PartyOpeningBalanceModal
+          partyKey={profile.partyKey}
+          partyName={profile.name}
+          existing={summary?.openingBalanceInfo}
+          onClose={() => setOpenOpeningModal(false)}
+        />
       )}
     </div>
   );
