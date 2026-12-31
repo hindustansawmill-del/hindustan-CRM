@@ -111,7 +111,7 @@ tasksRouter.get('/', async (req, res, next) => {
     const roleFilter = typeof req.query.role === 'string' ? req.query.role.trim() : '';
     const statusFilter = typeof req.query.status === 'string' ? req.query.status.trim() : '';
 
-    const [tasksRes, profRes] = await Promise.all([
+    const [tasksRes, profRes, commentsRes] = await Promise.all([
       supabase
         .from('tasks')
         .select('*')
@@ -120,6 +120,10 @@ tasksRouter.get('/', async (req, res, next) => {
       supabase
         .from('profiles')
         .select('id, full_name, email')
+        .eq('organization_id', orgId),
+      supabase
+        .from('task_comments')
+        .select('task_id')
         .eq('organization_id', orgId),
     ]);
 
@@ -130,6 +134,11 @@ tasksRouter.get('/', async (req, res, next) => {
       profMap.set(p.id, p.full_name || p.email || 'Staff');
     }
 
+    const commentCountMap = new Map<string, number>();
+    for (const c of commentsRes.data ?? []) {
+      commentCountMap.set(c.task_id, (commentCountMap.get(c.task_id) ?? 0) + 1);
+    }
+
     const today = new Date().toISOString().slice(0, 10);
     const visible = (tasksRes.data ?? [])
       .filter((t) => isTaskVisibleToUser(t, userId, roles))
@@ -137,6 +146,7 @@ tasksRouter.get('/', async (req, res, next) => {
         ...t,
         assignee_name: t.assigned_to ? (profMap.get(t.assigned_to) ?? 'Staff') : null,
         creator_name: t.created_by ? (profMap.get(t.created_by) ?? 'Owner') : 'System',
+        comment_count: commentCountMap.get(t.id) ?? 0,
         is_overdue: t.status !== 'done' && Boolean(t.due_date && t.due_date < today),
       }));
 
@@ -310,6 +320,244 @@ tasksRouter.delete('/:id', async (req, res, next) => {
     }
 
     await supabase.from('tasks').delete().eq('id', taskId).eq('organization_id', orgId);
+    res.json({ data: { deleted: true } });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// ============================================================================
+// TASK REPLY CHAT & FILE ATTACHMENTS
+// ============================================================================
+const TASK_ATTACHMENTS_BUCKET = 'invoice-attachments';
+
+interface TaskAttachmentMeta {
+  id: string;
+  file_name: string;
+  mime_type: string;
+  file_size_bytes: number;
+  storage_path: string;
+  public_url: string;
+}
+
+const TaskCommentAttachmentInputSchema = z.object({
+  file_name: z.string().min(1).max(200),
+  mime_type: z.string().min(1).max(120),
+  data_base64: z.string().min(1),
+});
+
+const CreateTaskCommentSchema = z.object({
+  message: z.string().max(3000).optional().nullable(),
+  attachments: z.array(TaskCommentAttachmentInputSchema).max(5).optional(),
+});
+
+function sanitizeFileName(raw: string): string {
+  return raw
+    .replace(/[^a-zA-Z0-9._-]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 120) || 'file';
+}
+
+tasksRouter.get('/:id/comments', async (req, res, next) => {
+  try {
+    const supabase = getSupabaseAdmin();
+    const orgId = req.auth!.organizationId;
+    const taskId = String(req.params.id);
+
+    const { data: task } = await supabase
+      .from('tasks')
+      .select('id, assigned_to, assigned_role, created_by')
+      .eq('id', taskId)
+      .eq('organization_id', orgId)
+      .maybeSingle();
+
+    if (!task) throw new AppError(404, 'TASK_NOT_FOUND', 'Task not found');
+    if (!isTaskVisibleToUser(task, req.auth!.userId, req.auth!.roles)) {
+      throw new AppError(403, 'FORBIDDEN', 'You do not have access to this task');
+    }
+
+    const [commentsRes, profRes, urRes, rolesRes] = await Promise.all([
+      supabase
+        .from('task_comments')
+        .select('*')
+        .eq('organization_id', orgId)
+        .eq('task_id', taskId)
+        .order('created_at', { ascending: true }),
+      supabase
+        .from('profiles')
+        .select('id, full_name, email')
+        .eq('organization_id', orgId),
+      supabase.from('user_roles').select('user_id, role_id'),
+      supabase.from('roles').select('id, code, name').eq('organization_id', orgId),
+    ]);
+
+    if (commentsRes.error) {
+      throw new AppError(500, 'COMMENTS_FETCH_FAILED', commentsRes.error.message);
+    }
+
+    const profMap = new Map<string, { name: string; email: string }>();
+    for (const p of profRes.data ?? []) {
+      profMap.set(p.id, { name: p.full_name || p.email || 'Staff', email: p.email || '' });
+    }
+
+    const roleNameById = new Map<string, string>();
+    for (const r of rolesRes.data ?? []) {
+      roleNameById.set(r.id, r.name || r.code);
+    }
+
+    const userRoleNames = new Map<string, string[]>();
+    for (const ur of urRes.data ?? []) {
+      const rName = roleNameById.get(ur.role_id);
+      if (!rName) continue;
+      const list = userRoleNames.get(ur.user_id) ?? [];
+      if (!list.includes(rName)) list.push(rName);
+      userRoleNames.set(ur.user_id, list);
+    }
+
+    const rows = (commentsRes.data ?? []).map((c) => {
+      const sender = c.sender_id ? profMap.get(c.sender_id) : undefined;
+      return {
+        ...c,
+        sender_name: sender?.name ?? 'Staff',
+        sender_email: sender?.email ?? '',
+        sender_role: c.sender_id ? (userRoleNames.get(c.sender_id)?.[0] ?? null) : null,
+        is_mine: Boolean(c.sender_id && c.sender_id === req.auth!.userId),
+        attachments: Array.isArray(c.attachments) ? c.attachments : [],
+      };
+    });
+
+    res.json({ data: rows });
+  } catch (err) {
+    next(err);
+  }
+});
+
+tasksRouter.post(
+  '/:id/comments',
+  validateBody(CreateTaskCommentSchema),
+  async (req, res, next) => {
+    try {
+      const supabase = getSupabaseAdmin();
+      const orgId = req.auth!.organizationId;
+      const taskId = String(req.params.id);
+      const body = req.body as z.infer<typeof CreateTaskCommentSchema>;
+      const cleanMessage = body.message?.trim() || '';
+      const rawFiles = body.attachments ?? [];
+
+      if (!cleanMessage && rawFiles.length === 0) {
+        throw new AppError(400, 'EMPTY_COMMENT', 'Enter a message or attach at least one file.');
+      }
+
+      const { data: task } = await supabase
+        .from('tasks')
+        .select('id, assigned_to, assigned_role, created_by')
+        .eq('id', taskId)
+        .eq('organization_id', orgId)
+        .maybeSingle();
+
+      if (!task) throw new AppError(404, 'TASK_NOT_FOUND', 'Task not found');
+      if (!isTaskVisibleToUser(task, req.auth!.userId, req.auth!.roles)) {
+        throw new AppError(403, 'FORBIDDEN', 'You do not have access to this task');
+      }
+
+      const uploaded: TaskAttachmentMeta[] = [];
+      for (const file of rawFiles) {
+        const base64Clean = file.data_base64.includes(',')
+          ? (file.data_base64.split(',')[1] ?? '')
+          : file.data_base64;
+        const buf = Buffer.from(base64Clean, 'base64');
+        if (buf.byteLength === 0) continue;
+        if (buf.byteLength > 10 * 1024 * 1024) {
+          throw new AppError(400, 'FILE_TOO_LARGE', `"${file.file_name}" exceeds 10 MB limit.`);
+        }
+
+        const safeName = sanitizeFileName(file.file_name);
+        const fileId = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+        const storagePath = `tasks/${orgId}/${taskId}/${fileId}_${safeName}`;
+
+        const { error: upErr } = await supabase.storage
+          .from(TASK_ATTACHMENTS_BUCKET)
+          .upload(storagePath, buf, {
+            contentType: file.mime_type || 'application/octet-stream',
+            upsert: false,
+          });
+
+        if (upErr) {
+          throw new AppError(500, 'UPLOAD_FAILED', upErr.message);
+        }
+
+        const { data: pub } = supabase.storage
+          .from(TASK_ATTACHMENTS_BUCKET)
+          .getPublicUrl(storagePath);
+
+        uploaded.push({
+          id: fileId,
+          file_name: file.file_name,
+          mime_type: file.mime_type || 'application/octet-stream',
+          file_size_bytes: buf.byteLength,
+          storage_path: storagePath,
+          public_url: pub.publicUrl,
+        });
+      }
+
+      const { data: inserted, error: insErr } = await supabase
+        .from('task_comments')
+        .insert({
+          organization_id: orgId,
+          task_id: taskId,
+          sender_id: req.auth!.userId,
+          message: cleanMessage || null,
+          attachments: uploaded,
+        })
+        .select('*')
+        .single();
+
+      if (insErr || !inserted) {
+        throw new AppError(400, 'COMMENT_SAVE_FAILED', insErr?.message ?? 'Failed to save reply');
+      }
+
+      await supabase
+        .from('tasks')
+        .update({ updated_at: new Date().toISOString() })
+        .eq('id', taskId)
+        .eq('organization_id', orgId);
+
+      res.status(201).json({ data: inserted });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+tasksRouter.delete('/:id/comments/:commentId', async (req, res, next) => {
+  try {
+    const supabase = getSupabaseAdmin();
+    const orgId = req.auth!.organizationId;
+    const taskId = String(req.params.id);
+    const commentId = String(req.params.commentId);
+
+    const { data: existing } = await supabase
+      .from('task_comments')
+      .select('id, sender_id, attachments')
+      .eq('id', commentId)
+      .eq('task_id', taskId)
+      .eq('organization_id', orgId)
+      .maybeSingle();
+
+    if (!existing) throw new AppError(404, 'COMMENT_NOT_FOUND', 'Reply not found');
+    if (!isOwnerOrAdmin(req.auth!.roles) && existing.sender_id !== req.auth!.userId) {
+      throw new AppError(403, 'FORBIDDEN', 'Only the sender or Owner can delete this reply');
+    }
+
+    const attList = Array.isArray(existing.attachments)
+      ? (existing.attachments as TaskAttachmentMeta[])
+      : [];
+    const paths = attList.map((a) => a.storage_path).filter(Boolean);
+    if (paths.length > 0) {
+      await supabase.storage.from(TASK_ATTACHMENTS_BUCKET).remove(paths).catch(() => {});
+    }
+
+    await supabase.from('task_comments').delete().eq('id', commentId).eq('organization_id', orgId);
     res.json({ data: { deleted: true } });
   } catch (err) {
     next(err);

@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   Clock,
   ExternalLink,
+  MessageSquare,
   Plus,
   Trash2,
   UserCheck,
@@ -11,6 +12,7 @@ import {
 } from 'lucide-react';
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { TaskChatDrawer } from '@/components/TaskChatDrawer';
 import { apiFetch } from '@/services/api';
 
 interface TaskRow {
@@ -29,6 +31,7 @@ interface TaskRow {
   linked_label: string | null;
   linked_url: string | null;
   completion_note: string | null;
+  comment_count?: number;
   is_overdue: boolean;
   created_at: string;
 }
@@ -82,6 +85,7 @@ export function TasksBoardPage() {
   const [statusTab, setStatusTab] = useState<'all' | 'todo' | 'in_progress' | 'review' | 'overdue' | 'done'>('all');
   const [roleFilter, setRoleFilter] = useState('all');
   const [openCreate, setOpenCreate] = useState(false);
+  const [chatTask, setChatTask] = useState<TaskRow | null>(null);
   const [completeTask, setCompleteTask] = useState<TaskRow | null>(null);
   const [completionNote, setCompletionNote] = useState('');
   const [form, setForm] = useState({
@@ -322,7 +326,12 @@ export function TasksBoardPage() {
                   )}
                 </div>
 
-                <div className="text-sm font-semibold text-charcoal">{t.title}</div>
+                <div
+                  onClick={() => setChatTask(t)}
+                  className="cursor-pointer text-sm font-semibold text-charcoal hover:text-walnut hover:underline"
+                >
+                  {t.title}
+                </div>
                 {t.description && <p className="text-stoneMuted">{t.description}</p>}
 
                 <div className="flex flex-wrap items-center gap-3 text-[11px] text-stoneMuted">
@@ -353,6 +362,14 @@ export function TasksBoardPage() {
               </div>
 
               <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setChatTask(t)}
+                  className="inline-flex items-center gap-1 rounded-lg border border-[var(--color-border)] bg-ivory/60 px-2.5 py-1.5 font-medium text-charcoal hover:border-walnut/50 hover:text-walnut"
+                >
+                  <MessageSquare className="h-3.5 w-3.5" />
+                  Chat{(t.comment_count ?? 0) > 0 ? ` (${t.comment_count})` : ''}
+                </button>
                 {t.status === 'todo' && (
                   <button
                     type="button"
@@ -590,6 +607,14 @@ export function TasksBoardPage() {
             </button>
           </div>
         </div>
+      )}
+      {/* Task Reply Chat & File Attachments Drawer */}
+      {chatTask && (
+        <TaskChatDrawer
+          task={chatTask}
+          isOwnerView={isOwnerView}
+          onClose={() => setChatTask(null)}
+        />
       )}
     </div>
   );
