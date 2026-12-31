@@ -5,6 +5,7 @@ import {
   FileText,
   MessageSquare,
   Paperclip,
+  RefreshCw,
   Send,
   Trash2,
   UserCheck,
@@ -99,7 +100,10 @@ export function TaskChatDrawer({
   const commentsQuery = useQuery({
     queryKey: ['task-comments', task.id],
     queryFn: () => apiFetch<{ data: TaskComment[] }>(`/tasks/${task.id}/comments`),
-    refetchInterval: 10_000,
+    refetchInterval: 4_000,
+    refetchOnWindowFocus: true,
+    refetchOnMount: 'always',
+    retry: 1,
     staleTime: 0,
   });
 
@@ -111,7 +115,7 @@ export function TaskChatDrawer({
 
   const sendMutation = useMutation({
     mutationFn: () =>
-      apiFetch(`/tasks/${task.id}/comments`, {
+      apiFetch<{ data: TaskComment }>(`/tasks/${task.id}/comments`, {
         method: 'POST',
         body: JSON.stringify({
           message: message.trim() || null,
@@ -122,12 +126,21 @@ export function TaskChatDrawer({
           })),
         }),
       }),
-    onSuccess: () => {
+    onSuccess: (res) => {
+      // Immediately append the saved DB row into the thread so it shows instantly
+      if (res?.data?.id) {
+        qc.setQueryData<{ data: TaskComment[] }>(['task-comments', task.id], (old) => {
+          const prev = old?.data ?? [];
+          if (prev.some((m) => m.id === res.data.id)) return old;
+          return { data: [...prev, { ...res.data, is_mine: true }] };
+        });
+      }
       setMessage('');
       setPendingFiles([]);
       setErrorMsg(null);
       qc.invalidateQueries({ queryKey: ['task-comments', task.id] });
       qc.invalidateQueries({ queryKey: ['tasks-board'] });
+      qc.invalidateQueries({ queryKey: ['tasks-badge'] });
     },
     onError: (err) => {
       setErrorMsg(err instanceof Error ? err.message : 'Failed to send reply');
@@ -218,13 +231,23 @@ export function TaskChatDrawer({
                 )}
               </div>
             </div>
-            <button
-              type="button"
-              onClick={onClose}
-              className="rounded-lg border border-[var(--color-border)] p-1.5 text-stoneMuted hover:text-charcoal"
-            >
-              <X className="h-4 w-4" />
-            </button>
+            <div className="flex shrink-0 items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => void commentsQuery.refetch()}
+                title="Refresh replies"
+                className="rounded-lg border border-[var(--color-border)] p-1.5 text-stoneMuted hover:text-charcoal"
+              >
+                <RefreshCw className={`h-4 w-4 ${commentsQuery.isFetching ? 'animate-spin' : ''}`} />
+              </button>
+              <button
+                type="button"
+                onClick={onClose}
+                className="rounded-lg border border-[var(--color-border)] p-1.5 text-stoneMuted hover:text-charcoal"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
           </div>
 
           {(task.description || task.linked_url) && (
@@ -248,6 +271,22 @@ export function TaskChatDrawer({
         <div className="flex-1 space-y-3 overflow-y-auto px-5 py-4">
           {commentsQuery.isLoading ? (
             <div className="py-10 text-center text-xs text-stoneMuted">Loading conversation...</div>
+          ) : commentsQuery.isError ? (
+            <div className="rounded-lg border border-crimson/30 bg-crimson/10 p-4 text-center text-xs text-crimson">
+              <div className="font-medium">
+                {commentsQuery.error instanceof Error
+                  ? commentsQuery.error.message
+                  : 'Unable to load replies.'}
+              </div>
+              <button
+                type="button"
+                onClick={() => void commentsQuery.refetch()}
+                className="mt-2 inline-flex items-center gap-1 rounded border border-crimson/40 px-3 py-1 text-[11px] font-medium hover:bg-crimson/10"
+              >
+                <RefreshCw className="h-3 w-3" />
+                Retry
+              </button>
+            </div>
           ) : comments.length === 0 ? (
             <div className="py-12 text-center text-xs text-stoneMuted">
               <MessageSquare className="mx-auto mb-2 h-6 w-6 opacity-40" />

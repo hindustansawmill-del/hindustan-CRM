@@ -114,6 +114,9 @@ export function TasksBoardPage() {
           isOwnerView: boolean;
         };
       }>(`/tasks?status=${statusTab}&role=${roleFilter}`),
+    refetchInterval: 10_000,
+    refetchOnWindowFocus: true,
+    staleTime: 0,
   });
 
   const assigneesQuery = useQuery({

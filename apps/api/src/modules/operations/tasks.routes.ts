@@ -522,7 +522,33 @@ tasksRouter.post(
         .eq('id', taskId)
         .eq('organization_id', orgId);
 
-      res.status(201).json({ data: inserted });
+      // Enrich saved comment immediately so sender sees the full bubble with 0ms lag
+      const [profRes, urRes, rolesRes] = await Promise.all([
+        supabase
+          .from('profiles')
+          .select('full_name, email')
+          .eq('id', req.auth!.userId)
+          .maybeSingle(),
+        supabase.from('user_roles').select('role_id').eq('user_id', req.auth!.userId),
+        supabase.from('roles').select('id, code, name').eq('organization_id', orgId),
+      ]);
+      const roleNameById = new Map<string, string>();
+      for (const r of rolesRes.data ?? []) {
+        roleNameById.set(r.id, r.name || r.code);
+      }
+      const firstRoleId = urRes.data?.[0]?.role_id;
+      const senderRole = firstRoleId ? (roleNameById.get(firstRoleId) ?? null) : null;
+
+      res.status(201).json({
+        data: {
+          ...inserted,
+          sender_name: profRes.data?.full_name || profRes.data?.email || req.auth!.email || 'Staff',
+          sender_email: profRes.data?.email || req.auth!.email || '',
+          sender_role: senderRole,
+          is_mine: true,
+          attachments: uploaded,
+        },
+      });
     } catch (err) {
       next(err);
     }
