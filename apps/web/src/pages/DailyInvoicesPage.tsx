@@ -458,163 +458,253 @@ export function DailyInvoicesPage() {
         </span>
       </div>
 
-      {/* Invoices Table */}
-      <div className="overflow-x-auto rounded-xl border border-[var(--color-border)] bg-surface">
-        <table className="w-full text-left text-xs">
-          <thead className="border-b border-[var(--color-border)] bg-ivory/50 text-[10px] font-semibold uppercase tracking-wider text-stoneMuted">
-            <tr>
-              <th className="px-3 py-2.5">Date</th>
-              <th className="px-3 py-2.5">Invoice #</th>
-              <th className="px-3 py-2.5">Type</th>
-              <th className="px-3 py-2.5">Party &amp; GSTIN</th>
-              <th className="px-3 py-2.5">Staff</th>
-              <th className="px-3 py-2.5 text-right">Amount</th>
-              <th className="px-3 py-2.5 text-right">Cash</th>
-              <th className="px-3 py-2.5 text-right">UPI / Bank</th>
-              <th className="px-3 py-2.5 text-right">Due</th>
-              <th className="px-3 py-2.5">Tally</th>
-              <th className="px-3 py-2.5 text-right print:hidden">Actions</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-[var(--color-border)]">
-            {invoices.length === 0 ? (
-              <tr>
-                <td colSpan={11} className="px-4 py-10 text-center text-stoneMuted">
-                  <FileText className="mx-auto mb-2 h-6 w-6 opacity-50" />
-                  No invoices found for {from === to ? from : `${from} to ${to}`}. Try clicking &ldquo;This Month&rdquo; or switching the Tally filter.
-                </td>
-              </tr>
-            ) : (
-              invoices.map((inv) => {
-                const s = inv.payment_split ?? {};
-                const hasSplit = Number(s.cash ?? 0) + Number(s.upi ?? 0) + Number(s.bank ?? 0) > 0;
-                const cash = hasSplit ? Number(s.cash ?? 0) : Number(inv.amount_collected_by_salesperson ?? 0);
-                const upiBank = hasSplit
-                  ? Number(s.upi ?? 0) + Number(s.bank ?? 0)
-                  : Number(inv.customer_amount_paid_direct ?? 0);
-                const due = Math.max(0, Number(inv.total_order_amount ?? 0) - cash - upiBank);
-                const isTallyDone = inv.tally_confirmed === true;
-                return (
-                  <tr
-                    key={inv.id}
-                    onClick={() => navigate(`/accounts/invoices/${inv.id}`)}
-                    className="cursor-pointer hover:bg-walnut/10"
+      {/* Split View: Left = Enquiries Only | Right = Confirmed Only */}
+      {(() => {
+        const enquiryInvoices = invoices.filter((inv) => inv.invoice_status !== 'confirmed');
+        const confirmedInvoices = invoices.filter((inv) => inv.invoice_status === 'confirmed');
+        const enquiryTotal = enquiryInvoices.reduce((s, r) => s + Number(r.total_order_amount ?? 0), 0);
+        const confirmedTotal = confirmedInvoices.reduce((s, r) => s + Number(r.total_order_amount ?? 0), 0);
+
+        const renderPanel = (
+          title: string,
+          subtitle: string,
+          list: InvoiceRow[],
+          totalValue: number,
+          tone: 'enquiry' | 'confirmed'
+        ) => {
+          const isEnq = tone === 'enquiry';
+          return (
+            <div
+              className={`flex flex-col overflow-hidden rounded-xl border bg-surface ${
+                isEnq ? 'border-sandstone/35' : 'border-moss/35'
+              }`}
+            >
+              {/* Panel Header */}
+              <div
+                className={`flex flex-wrap items-center justify-between gap-2 border-b border-[var(--color-border)] px-4 py-3 ${
+                  isEnq ? 'bg-sandstone/10' : 'bg-moss/10'
+                }`}
+              >
+                <div className="flex items-center gap-2">
+                  <span
+                    className={`rounded-md px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${
+                      isEnq ? 'bg-sandstone/25 text-sandstone' : 'bg-moss/25 text-moss'
+                    }`}
                   >
-                    <td className="px-3 py-2.5 tabular-nums whitespace-nowrap">
-                      {String(inv.confirmed_at).slice(0, 10)}
-                    </td>
-                    <td className="px-3 py-2.5">
-                      <div className="font-semibold text-walnut">{inv.external_order_id}</div>
-                      <div className="max-w-[200px] truncate text-[10px] text-stoneMuted">
-                        {inv.order_summary || '—'}
-                      </div>
-                    </td>
-                    <td className="px-3 py-2.5 whitespace-nowrap">
-                      <span
-                        className={`rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase ${
-                          (inv.voucher_type ?? 'sales') === 'purchase'
-                            ? 'bg-sandstone/20 text-sandstone'
-                            : 'bg-moss/15 text-moss'
-                        }`}
-                      >
-                        {inv.voucher_type ?? 'sales'}
-                      </span>
-                      <span className="ml-1 text-[10px] text-stoneMuted uppercase">
-                        {inv.invoice_status === 'confirmed' ? 'CFM' : 'ENQ'}
-                      </span>
-                    </td>
-                    <td className="px-3 py-2.5">
-                      <div className="font-medium text-charcoal">{inv.customer_name}</div>
-                      <div className="text-[10px] text-stoneMuted">
-                        {inv.customer_phone}
-                        {inv.customer_gstin ? ` • GST: ${inv.customer_gstin}` : ''}
-                      </div>
-                    </td>
-                    <td className="px-3 py-2.5 text-stoneMuted">{inv.salesperson_name}</td>
-                    <td className="px-3 py-2.5 text-right font-semibold text-charcoal tabular-nums">
-                      {formatINR(inv.total_order_amount)}
-                    </td>
-                    <td className="px-3 py-2.5 text-right text-walnut tabular-nums">
-                      {cash > 0 ? formatINR(cash) : '—'}
-                    </td>
-                    <td className="px-3 py-2.5 text-right text-moss tabular-nums">
-                      {upiBank > 0 ? formatINR(upiBank) : '—'}
-                    </td>
-                    <td className={`px-3 py-2.5 text-right font-medium tabular-nums ${due > 0 ? 'text-crimson' : 'text-moss'}`}>
-                      {due > 0 ? formatINR(due) : 'Paid'}
-                    </td>
-                    <td className="px-3 py-2.5 whitespace-nowrap">
-                      {isTallyDone ? (
-                        <span className="inline-flex items-center gap-1 rounded bg-moss/15 px-2 py-0.5 text-[10px] font-semibold text-moss">
-                          <CheckCircle2 className="h-3 w-3" />
-                          In Tally
-                        </span>
-                      ) : (
-                        <span className="inline-flex items-center gap-1 rounded bg-sandstone/20 px-2 py-0.5 text-[10px] font-semibold text-sandstone">
-                          <Clock className="h-3 w-3" />
-                          Pending
-                        </span>
-                      )}
-                    </td>
-                    <td
-                      className="px-3 py-2.5 text-right print:hidden"
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      <div className="inline-flex items-center gap-1.5">
-                        {!isTallyDone ? (
-                          <button
-                            type="button"
-                            onClick={() => openConfirmModal(inv)}
-                            className="inline-flex items-center gap-1 rounded bg-moss px-2.5 py-1 text-[10px] font-semibold text-white hover:bg-moss/90 whitespace-nowrap"
+                    {title} ({list.length})
+                  </span>
+                  <span className="text-[11px] text-stoneMuted">{subtitle}</span>
+                </div>
+                <div className="text-xs font-bold text-charcoal tabular-nums">
+                  {formatINR(totalValue)}
+                </div>
+              </div>
+
+              {/* Compact Responsive Table */}
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b border-[var(--color-border)] bg-ivory/50 text-[10px] font-semibold uppercase tracking-wider text-stoneMuted">
+                    <tr>
+                      <th className="px-3 py-2">Invoice &amp; Party</th>
+                      <th className="px-2 py-2 text-right">Amount</th>
+                      <th className="px-2 py-2 text-right">Paid</th>
+                      <th className="px-2 py-2 text-right">Due</th>
+                      <th className="px-3 py-2 text-right print:hidden">Tally / Action</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[var(--color-border)]">
+                    {list.length === 0 ? (
+                      <tr>
+                        <td colSpan={5} className="px-4 py-10 text-center text-stoneMuted">
+                          <FileText className="mx-auto mb-1.5 h-5 w-5 opacity-40" />
+                          No {isEnq ? 'enquiries' : 'confirmed invoices'} for{' '}
+                          {from === to ? from : `${from} to ${to}`}.
+                        </td>
+                      </tr>
+                    ) : (
+                      list.map((inv) => {
+                        const s = inv.payment_split ?? {};
+                        const hasSplit =
+                          Number(s.cash ?? 0) + Number(s.upi ?? 0) + Number(s.bank ?? 0) > 0;
+                        const cash = hasSplit
+                          ? Number(s.cash ?? 0)
+                          : Number(inv.amount_collected_by_salesperson ?? 0);
+                        const upiBank = hasSplit
+                          ? Number(s.upi ?? 0) + Number(s.bank ?? 0)
+                          : Number(inv.customer_amount_paid_direct ?? 0);
+                        const paidTotal = cash + upiBank;
+                        const due = Math.max(0, Number(inv.total_order_amount ?? 0) - paidTotal);
+                        const isTallyDone = inv.tally_confirmed === true;
+
+                        return (
+                          <tr
+                            key={inv.id}
+                            onClick={() => navigate(`/accounts/invoices/${inv.id}`)}
+                            className="cursor-pointer align-top hover:bg-walnut/10"
                           >
-                            <CheckCircle2 className="h-3 w-3" />
-                            Confirm to Tally
-                          </button>
-                        ) : (
-                          <>
-                            <button
-                              type="button"
-                              onClick={() => openConfirmModal(inv)}
-                              title="Edit invoice & payment in Tally"
-                              className="inline-flex items-center gap-1 rounded border border-[var(--color-border)] px-2 py-1 text-[10px] font-medium text-charcoal hover:bg-ivory"
+                            <td className="px-3 py-2.5">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="font-semibold text-walnut whitespace-nowrap">
+                                  {inv.external_order_id}
+                                </span>
+                                <span
+                                  className={`rounded px-1.5 py-0.5 text-[9px] font-semibold uppercase ${
+                                    (inv.voucher_type ?? 'sales') === 'purchase'
+                                      ? 'bg-sandstone/20 text-sandstone'
+                                      : 'bg-moss/15 text-moss'
+                                  }`}
+                                >
+                                  {inv.voucher_type ?? 'sales'}
+                                </span>
+                                <span className="text-[10px] text-stoneMuted tabular-nums">
+                                  {String(inv.confirmed_at).slice(0, 10)}
+                                </span>
+                              </div>
+                              <div className="mt-0.5 font-medium text-charcoal">
+                                {inv.customer_name}
+                              </div>
+                              <div className="max-w-[230px] truncate text-[10px] text-stoneMuted">
+                                {inv.salesperson_name}
+                                {inv.customer_phone && inv.customer_phone !== 'N/A'
+                                  ? ` • ${inv.customer_phone}`
+                                  : ''}
+                                {inv.order_summary ? ` • ${inv.order_summary}` : ''}
+                              </div>
+                              {inv.customer_gstin && (
+                                <div className="mt-0.5 text-[10px] text-moss">
+                                  GST: {inv.customer_gstin}
+                                </div>
+                              )}
+                            </td>
+
+                            <td className="px-2 py-2.5 text-right font-semibold text-charcoal tabular-nums whitespace-nowrap">
+                              {formatINR(inv.total_order_amount)}
+                            </td>
+
+                            <td className="px-2 py-2.5 text-right tabular-nums whitespace-nowrap">
+                              {paidTotal > 0 ? (
+                                <div>
+                                  {cash > 0 && (
+                                    <div className="text-[11px] font-medium text-walnut">
+                                      C: {formatINR(cash)}
+                                    </div>
+                                  )}
+                                  {upiBank > 0 && (
+                                    <div className="text-[11px] font-medium text-moss">
+                                      U: {formatINR(upiBank)}
+                                    </div>
+                                  )}
+                                </div>
+                              ) : (
+                                <span className="text-stoneMuted">—</span>
+                              )}
+                            </td>
+
+                            <td
+                              className={`px-2 py-2.5 text-right font-medium tabular-nums whitespace-nowrap ${
+                                due > 0 ? 'text-crimson' : 'text-moss'
+                              }`}
                             >
-                              <Edit3 className="h-3 w-3 text-walnut" />
-                              Edit
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                if (window.confirm(`Remove ${inv.external_order_id} from Cashbook, Daybook & Ledger?`)) {
-                                  unconfirmMutation.mutate(inv.id);
-                                }
-                              }}
-                              title="Undo Tally confirmation"
-                              className="inline-flex items-center rounded border border-[var(--color-border)] p-1 text-stoneMuted hover:text-crimson"
+                              {due > 0 ? formatINR(due) : 'Paid'}
+                            </td>
+
+                            <td
+                              className="px-3 py-2.5 text-right print:hidden"
+                              onClick={(e) => e.stopPropagation()}
                             >
-                              <RotateCcw className="h-3 w-3" />
-                            </button>
-                          </>
-                        )}
-                        {inv.invoice_url && (
-                          <a
-                            href={inv.invoice_url}
-                            target="_blank"
-                            rel="noreferrer"
-                            title="Open in Calcy"
-                            className="inline-flex items-center rounded border border-[var(--color-border)] p-1 text-walnut hover:bg-ivory"
-                          >
-                            <ExternalLink className="h-3 w-3" />
-                          </a>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })
+                              <div className="flex flex-col items-end gap-1">
+                                <div className="inline-flex items-center gap-1">
+                                  {!isTallyDone ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => openConfirmModal(inv)}
+                                      className="inline-flex items-center gap-1 rounded bg-moss px-2 py-1 text-[10px] font-semibold text-white hover:bg-moss/90 whitespace-nowrap"
+                                    >
+                                      <CheckCircle2 className="h-3 w-3" />
+                                      Confirm
+                                    </button>
+                                  ) : (
+                                    <>
+                                      <button
+                                        type="button"
+                                        onClick={() => openConfirmModal(inv)}
+                                        title="Edit invoice & payment in Tally"
+                                        className="inline-flex items-center gap-1 rounded border border-[var(--color-border)] px-2 py-1 text-[10px] font-medium text-charcoal hover:bg-ivory"
+                                      >
+                                        <Edit3 className="h-3 w-3 text-walnut" />
+                                        Edit
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          if (
+                                            window.confirm(
+                                              `Remove ${inv.external_order_id} from Cashbook, Daybook & Ledger?`
+                                            )
+                                          ) {
+                                            unconfirmMutation.mutate(inv.id);
+                                          }
+                                        }}
+                                        title="Undo Tally confirmation"
+                                        className="inline-flex items-center rounded border border-[var(--color-border)] p-1 text-stoneMuted hover:text-crimson"
+                                      >
+                                        <RotateCcw className="h-3 w-3" />
+                                      </button>
+                                    </>
+                                  )}
+                                  {inv.invoice_url && (
+                                    <a
+                                      href={inv.invoice_url}
+                                      target="_blank"
+                                      rel="noreferrer"
+                                      title="Open in Calcy"
+                                      className="inline-flex items-center rounded border border-[var(--color-border)] p-1 text-walnut hover:bg-ivory"
+                                    >
+                                      <ExternalLink className="h-3 w-3" />
+                                    </a>
+                                  )}
+                                </div>
+                                {isTallyDone ? (
+                                  <span className="text-[9px] font-semibold text-moss">
+                                    ✓ In Tally
+                                  </span>
+                                ) : (
+                                  <span className="text-[9px] font-medium text-sandstone">
+                                    Pending Tally
+                                  </span>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          );
+        };
+
+        return (
+          <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+            {renderPanel(
+              'Enquiries',
+              'Unconfirmed quotes from Calcy',
+              enquiryInvoices,
+              enquiryTotal,
+              'enquiry'
             )}
-          </tbody>
-        </table>
-      </div>
+            {renderPanel(
+              'Confirmed',
+              'Confirmed bills from Calcy',
+              confirmedInvoices,
+              confirmedTotal,
+              'confirmed'
+            )}
+          </div>
+        );
+      })()}
 
       {/* Confirm & Edit to Tally Modal */}
       {confirmModal && (() => {
